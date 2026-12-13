@@ -1,9 +1,9 @@
 export const days = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי'];
 export const statuses = {
-  yes: ['אישר', 'אישור הגעה'],
-  waiting: ['ממתין', 'ממתין לאישור הגעה'],
-  cancelled: ['ביטל', 'ביטל · אין מחליף'],
-  done: ['דווח', 'דווח בסוף משמרת'],
+  yes: ['אישרה הגעה', 'אישור הגעה'],
+  waiting: ['טרם אישר', 'ממתין לאישור הגעה'],
+  cancelled: ['ביטל, אין מחליף', 'ביטל · אין מחליף'],
+  done: ['הגיע, דיווח נשלח', 'דווח בסוף משמרת'],
 };
 export const shiftTypes = {
   pm: { name: 'משמרת אחר הצהריים', group: 'משמרות נערים', time: '16:00–18:00' },
@@ -21,8 +21,8 @@ const afternoon = [
   { id: 'compost', text: 'לאסוף פסולת ירוקה לקומפוסט' },
 ];
 const morning = [
-  { id: 'beds', text: 'להשקות את ערוגות 3 ו־4 החדשות' },
   { id: 'herbs', text: 'לנכש את ערוגת התבלינים' },
+  { id: 'beds', text: 'להשקות את ערוגות 3 ו־4 החדשות' },
   { id: 'lock', text: 'לנעול את המחסן בסוף המשמרת' },
 ];
 export const inventory = [
@@ -41,10 +41,15 @@ const reports = [
   ['איתי', 'שני 14.12', 'pm', 'מגרפה נשברה', 'הידית של המגרפה הגדולה נשברה באמצע העבודה. השארתי אותה ליד דלת המחסן.'],
   ['ענבל', 'שני 14.12', 'am'], ['נועה', 'ראשון 13.12', 'pm'],
   ['שירה', 'חמישי 10.12', 'pm'], ['ענבל', 'רביעי 09.12', 'am'], ['יונתן', 'רביעי 09.12', 'pm'],
+  ['נועה', 'שלישי 08.12', 'pm'], ['עומר', 'שני 07.12', 'pm'], ['שירה', 'ראשון 06.12', 'pm'],
+  ['איתי', 'חמישי 03.12', 'pm'], ['ענבל', 'חמישי 03.12', 'am'], ['יונתן', 'רביעי 02.12', 'pm'],
+  ['עומר', 'שלישי 01.12', 'pm'], ['נועה', 'שני 30.11', 'pm'], ['שירה', 'ראשון 29.11', 'pm'],
+  ['איתי', 'חמישי 26.11', 'pm'], ['יונתן', 'רביעי 25.11', 'pm'],
 ].map(([name, date, type, subject, note], i) => ({
   id: 'report-' + i, name, date, type, subject, note, tasks: type === 'pm' ? afternoon : morning,
-  checks: [...(type === 'pm' ? afternoon : morning), ...required].map(item => item.id), tools: ['2 אתים', 'מזמרה', 'מגרפה אחת'],
-  time: '17:55', status: 'new',
+  checks: [...(type === 'pm' ? afternoon : morning), ...required].map(item => item.id),
+  tools: i === 0 ? ['2 אתים', 'מגרפה', 'מזמרה גדולה'] : ['מזלף', 'כפות שתילה'],
+  time: type === 'pm' ? '17:55' : '11:52', status: 'new',
 }));
 const rounds = [
   {
@@ -55,10 +60,11 @@ const rounds = [
 export const initial = {
   assignments, reports, rounds, templates: { pm: afternoon, am: morning },
   checklists: {}, openWeeks: [0], toolsOrdered: false, eventAttendance: false,
+  weekSettings: {}, gardenEdits: {}, joinedEvents: [], hasSeenOnboarding: false,
 };
 export function weekDate(week, day) {
   const date = new Date(Date.UTC(2026, 11, 13 + week * 7 + day));
-  return { day: date.getUTCDate(), month: date.getUTCMonth() + 1 };
+  return { day: date.getUTCDate(), month: date.getUTCMonth() + 1, year: date.getUTCFullYear() };
 }
 export function shortDate(week, day) {
   const date = weekDate(week, day);
@@ -66,9 +72,6 @@ export function shortDate(week, day) {
 }
 export function fullDate(week, day) {
   return days[day] + ' ' + shortDate(week, day);
-}
-export function openSlot(type, day) {
-  return type === 'pm' || [0, 1, 3, 4].includes(day);
 }
 export function capacity(type) {
   return type === 'pm' ? 1 : 2;
