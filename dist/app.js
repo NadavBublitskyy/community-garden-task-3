@@ -15,8 +15,7 @@ const icons = {
   check: '<path d="m5 12 4 4L19 6"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   lock: '<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
-  up: '<path d="m6 15 6-6 6 6"/>',
-  down: '<path d="m6 9 6 6 6-6"/>',
+  grip: '<path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" stroke-width="3"/>',
   camera: '<path d="M4 7h4l2-3h4l2 3h4v13H4z"/><circle cx="12" cy="13" r="3"/>',
 };
 const routes = {
@@ -67,7 +66,7 @@ let roundDraft = null;
 let photoPending = false;
 let roundSaving = false;
 let toastTimer;
-let draggedId;
+let taskDrag;
 
 function routeFromUrl() {
   const hash = location.hash.slice(1);
@@ -248,11 +247,12 @@ function templates() {
   return `${title('הצ׳קליסט של המשמרת', 'המשימות שיופיעו בטלפון של ענבל והנערים', action('save-template', 'שמירת השינויים', 'btn primary'))}
     <div class="tabs" aria-label="סוג משמרת">${tabs.join('')}</div>
     <section class="panel edit-panel">
-      <div class="edit-block"><h2>משימות למשמרת</h2><p class="meta">ערכו את המשימות וסדרו אותן לפי סדר הביצוע.</p>
-        <div class="edit-list">${items.map((item, i) => `<div class="edit-row" draggable="true" data-task="${item.id}">
+      <div class="edit-block"><h2>משימות למשמרת</h2><p class="meta">גררו משימות בעזרת ידית האחיזה כדי לשנות את הסדר.</p>
+        <span class="sr-only" id="task-sort-help">במקלדת, לחצו רווח כדי לבחור משימה, הזיזו אותה עם מקשי החצים, ולחצו שוב רווח כדי לשחרר. Escape מבטל.</span>
+        <span class="sr-only" role="status" id="task-sort-status"></span>
+        <div class="edit-list">${items.map((item, i) => `<div class="edit-row" data-task="${item.id}">
+          <button type="button" class="icon-btn drag-handle" data-drag-task aria-label="שינוי סדר משימה ${i + 1}" aria-describedby="task-sort-help" aria-pressed="false" ${items.length < 2 ? 'disabled' : ''}>${icon('grip')}</button>
           <input aria-label="משימה ${i + 1}" data-template-input="${item.id}" value="${esc(item.text)}" maxlength="110">
-          ${action('move-task', icon('up'), 'icon-btn', `data-id="${item.id}" data-delta="-1" aria-label="העלאת משימה" ${i === 0 ? 'disabled' : ''}`)}
-          ${action('move-task', icon('down'), 'icon-btn', `data-id="${item.id}" data-delta="1" aria-label="הורדת משימה" ${i === items.length - 1 ? 'disabled' : ''}`)}
           ${action('remove-task', 'הסרה', 'plain', `data-id="${item.id}" aria-label="הסרת משימה ${i + 1}"`)}
         </div>`).join('')}</div>
         ${action('add-task', icon('plus') + ' הוספת משימה', 'add-task')}
@@ -398,6 +398,7 @@ function round() {
 
 const pages = { schedule, reports, data: gardenData, templates, shifts, checklist, round, reminder };
 function render() {
+  finishTaskDrag(false);
   const view = pages[route]();
   app.innerHTML = desktop.includes(route) ? desktopShell(view) : phoneShell(view);
   document.title = routes[route][0] + ' · הגינה הקהילתית';
@@ -512,13 +513,66 @@ function finishChecklist() {
     selectedReport = report.id;
   }, 'הדיווח נשלח לגיא');
 }
-function moveTask(id, targetIndex) {
+function startTaskDrag(handle, pointerId) {
+  const row = handle.closest('[data-task]');
+  const list = row.parentElement;
+  const rows = [...list.children];
+  const index = rows.indexOf(row);
+  const offset = row.getBoundingClientRect().top - list.getBoundingClientRect().top;
+  taskDrag = { handle, row, list, rows, index, target: index, offset, pointerId };
+  return taskDrag;
+}
+function previewTaskDrop(drag, target) {
+  if (target === drag.target) return;
+  drag.rows[drag.target].classList.remove('drop-before', 'drop-after');
+  drag.target = target;
+  if (target !== drag.index) drag.rows[target].classList.add(target < drag.index ? 'drop-before' : 'drop-after');
+  if (drag.pointerId === undefined) {
+    app.querySelector('#task-sort-status').textContent = `מיקום ${target + 1} מתוך ${drag.rows.length}`;
+  }
+}
+function trackTaskPointer(drag) {
+  const list = drag.list.getBoundingClientRect();
+  const rowHeight = drag.row.offsetHeight;
+  const pointerTop = drag.y - list.top - drag.gripOffset;
+  const top = Math.max(0, Math.min(list.height - rowHeight, pointerTop));
+  drag.row.style.transform = `translateY(${top - drag.offset}px)`;
+  const mid = list.top + pointerTop + rowHeight / 2;
+  const target = drag.rows.filter(row => {
+    if (row === drag.row) return false;
+    const center = row.getBoundingClientRect().top + row.offsetHeight / 2;
+    return pointerTop > drag.offset ? center <= mid : center < mid;
+  }).length;
+  previewTaskDrop(drag, target);
+
+  const edge = 64;
+  const bottom = window.innerHeight - edge;
+  const speed = drag.y < edge && list.top < 0 ? -Math.min(16, (edge - drag.y) / 3)
+    : drag.y > bottom && list.bottom > window.innerHeight ? Math.min(16, (drag.y - bottom) / 3) : 0;
+  if (speed) {
+    const scroll = window.scrollY;
+    window.scrollBy(0, speed);
+    if (window.scrollY !== scroll) drag.frame = requestAnimationFrame(() => trackTaskPointer(drag));
+  }
+}
+function finishTaskDrag(commit) {
+  if (!taskDrag) return;
+  const { handle, row, rows, index, target, pointerId, frame } = taskDrag;
+  taskDrag = null;
+  cancelAnimationFrame(frame);
+  if (pointerId !== undefined && handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
+  handle.setAttribute('aria-pressed', 'false');
+  row.classList.remove('task-grabbed', 'task-moving');
+  row.style.removeProperty('transform');
+  rows[target].classList.remove('drop-before', 'drop-after');
+  if (!commit || target === index) return;
+
   const items = draft();
-  const currentIndex = items.findIndex(item => item.id === id);
-  if (currentIndex < 0 || targetIndex < 0 || targetIndex >= items.length) return false;
-  items.splice(targetIndex, 0, items.splice(currentIndex, 1)[0]);
+  const [item] = items.splice(index, 1);
+  items.splice(target, 0, item);
   render();
-  return true;
+  app.querySelector(`[data-task="${CSS.escape(item.id)}"] [data-drag-task]`).focus({ preventScroll: pointerId !== undefined });
+  app.querySelector('#task-sort-status').textContent = `המשימה הועברה למיקום ${target + 1} מתוך ${items.length}`;
 }
 function addPlant() {
   let saved = false;
@@ -640,11 +694,6 @@ const actions = {
     render();
     (app.querySelectorAll('[data-template-input]')[Math.max(0, index - 1)] || app.querySelector('[data-action="add-task"]')).focus();
   },
-  'move-task': b => {
-    const id = b.dataset.id;
-    const target = draft().findIndex(item => item.id === id) + Number(b.dataset.delta);
-    if (moveTask(id, target)) app.querySelector(`[data-template-input="${id}"]`).focus();
-  },
   'save-template': () => {
     const type = templateType;
     const items = draft().map(item => ({ ...item, text: item.text.trim() }));
@@ -724,24 +773,62 @@ app.addEventListener('submit', event => {
     saveRound();
   }
 });
-app.addEventListener('dragstart', event => {
-  const row = event.target.closest('[data-task]');
-  if (!row) return;
-  draggedId = row.dataset.task;
-  event.dataTransfer.effectAllowed = 'move';
-  event.dataTransfer.setData('text/plain', draggedId);
+app.addEventListener('pointerdown', event => {
+  const handle = event.target.closest('[data-drag-task]');
+  if (taskDrag && taskDrag.pointerId === undefined) finishTaskDrag(false);
+  if (!handle || handle.disabled || taskDrag || !event.isPrimary || event.button !== 0) return;
+  const drag = startTaskDrag(handle, event.pointerId);
+  drag.startY = event.clientY;
+  drag.gripOffset = event.clientY - drag.row.getBoundingClientRect().top;
+  handle.setPointerCapture(event.pointerId);
 });
-app.addEventListener('dragover', event => {
-  if (draggedId && event.target.closest('[data-task]')) event.preventDefault();
+app.addEventListener('pointermove', event => {
+  const drag = taskDrag;
+  if (drag?.pointerId !== event.pointerId) return;
+  if (!drag.row.classList.contains('task-moving')) {
+    if (Math.abs(event.clientY - drag.startY) < 4) return;
+    drag.row.classList.add('task-moving');
+    drag.handle.setAttribute('aria-pressed', 'true');
+  }
+  drag.y = event.clientY;
+  cancelAnimationFrame(drag.frame);
+  trackTaskPointer(drag);
 });
-app.addEventListener('drop', event => {
-  const id = event.target.closest('[data-task]')?.dataset.task;
-  if (!id || !draggedId) return;
-  event.preventDefault();
-  moveTask(draggedId, draft().findIndex(item => item.id === id));
-  draggedId = null;
+app.addEventListener('pointerup', event => {
+  if (taskDrag?.pointerId === event.pointerId) finishTaskDrag(true);
 });
-app.addEventListener('dragend', () => { draggedId = null; });
+for (const eventName of ['pointercancel', 'lostpointercapture']) {
+  app.addEventListener(eventName, event => {
+    if (taskDrag?.pointerId === event.pointerId) finishTaskDrag(false);
+  });
+}
+app.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && taskDrag) {
+    event.preventDefault();
+    finishTaskDrag(false);
+    return;
+  }
+  const handle = event.target.closest('[data-drag-task]');
+  if (!handle || handle.disabled || taskDrag?.pointerId !== undefined) return;
+  if (event.key === ' ' || event.key === 'Enter') {
+    event.preventDefault();
+    if (event.repeat) return;
+    if (taskDrag) finishTaskDrag(true);
+    else {
+      const drag = startTaskDrag(handle);
+      drag.row.classList.add('task-grabbed');
+      handle.setAttribute('aria-pressed', 'true');
+      app.querySelector('#task-sort-status').textContent = `המשימה נבחרה. מיקום ${drag.index + 1} מתוך ${drag.rows.length}`;
+    }
+  } else if (taskDrag && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
+    event.preventDefault();
+    const offset = event.key === 'ArrowUp' ? -1 : 1;
+    previewTaskDrop(taskDrag, Math.min(taskDrag.rows.length - 1, Math.max(0, taskDrag.target + offset)));
+  }
+});
+app.addEventListener('focusout', event => {
+  if (taskDrag?.handle === event.target && taskDrag.pointerId === undefined) finishTaskDrag(false);
+});
 window.addEventListener('hashchange', () => {
   route = routeFromUrl();
   if (dialog.open) dialog.close();
